@@ -1,6 +1,6 @@
 # c.sh
 
-Type `# what's listening on port 8080` in zsh and press **Enter**. Codex puts a command on the same line, ready to edit. **You decide whether to run it.**
+Type `# what's listening on port 8080` in zsh and press **Enter**. Codex puts a command on the same line, ready to edit.
 
 <picture>
   <source media="(prefers-reduced-motion: reduce)" srcset="assets/picker.png">
@@ -9,7 +9,7 @@ Type `# what's listening on port 8080` in zsh and press **Enter**. Codex puts a 
 
 <sub>Recorded in zsh with live Codex responses. Waits shortened, keys and selection highlighted. <a href="assets/picker.png">Still frame</a></sub>
 
-I [turned off AI autocomplete in my terminal](https://nebezb.com/no-more-ai/). I still missed being able to ask for a command. So I gave `#` a job.
+I [turned off AI autocomplete in my terminal](https://nebezb.com/no-more-ai/).
 
 ## Try it
 
