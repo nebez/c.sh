@@ -9,8 +9,6 @@ Type `# what's listening on port 8080` in zsh and press **Enter**. Codex puts a 
 
 <sub>Recorded in zsh with live Codex responses. Waits shortened, keys and selection highlighted. <a href="assets/picker.png">Still frame</a></sub>
 
-I [turned off AI autocomplete in my terminal](https://nebezb.com/no-more-ai/).
-
 ## Try it
 
 You'll need a signed-in [Codex CLI](https://github.com/openai/codex), Bash and [jq](https://jqlang.org/). The whole thing is [one shell script](c.sh). Read it first, then try it in an interactive zsh session.
