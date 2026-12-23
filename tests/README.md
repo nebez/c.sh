@@ -1,17 +1,14 @@
-# Smoke Tests
+Run from the repository root. Neither test contacts Codex.
 
 ```sh
 ./tests/smoke.sh
+expect tests/widget.exp
 ```
 
-Tests:
-- quiet output by default (assistant answer only)
-- `-v` and `-vv` verbosity behavior
-- auto-resume only for same cwd within the window
-- wrapper forces `--sandbox read-only` and `--json`
-- random fixture data exists but is never injected into the prompt payload
+The Bash suite uses a fake Codex CLI. It checks arguments, prompts, CLI resume
+and expiry, deleted threads, widget isolation, invalid syntax, duplicates and
+control characters. The fixture check covers prompt content only.
 
-How we test that last bullet is:
-- fixture files are chmod'd unreadable before tests run
-- a mock `codex` captures the exact payload passed by `c`
-- test asserts sentinel content from fixture files is absent in payload
+The Expect suite drives a clean interactive zsh. It checks ordinary Enter,
+literal insertion, selection by number and arrow, recall, follow-up context,
+Escape, reset, queued Enter during a slow request and failed responses.

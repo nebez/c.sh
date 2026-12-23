@@ -1,0 +1,88 @@
+#!/usr/bin/expect -f
+# Run from the repository root. Dump the editor buffer without accepting it.
+set timeout 5
+spawn zsh -f
+expect_before timeout {exit 1} eof {exit 1}
+send -- {PROMPT='ready> '; source ./c.sh; source <(c --zsh)}
+send -- "\r"
+send -- {c() {
+  case "$2" in
+    (slow) sleep 0.25; print 'echo ran-too-soon\t' ;;
+    (two) print -l 'one\tfirst' 'two\tsecond' ;;
+    (follow) [[ $C_PREVIOUS == 'two → two' ]] && print 'matched\t' ;;
+    (three) print -l 'one\t' 'two\t' 'three\t' ;;
+    (many) print -l 'one\t' 'two\t' 'three\t' 'four\t' ;;
+    (fail) return 1 ;;
+    ("show me") print 'echo $(echo EXECUTED)\t' ;;
+    (*) return 2 ;;
+  esac
+}}
+send -- "\r"
+send -- {dump_buffer() {
+  zle -I
+  print -r -- "buffer=$BUFFER cursor=$CURSOR"
+  BUFFER=''
+}}
+send -- "\r"
+send -- {zle -N dump_buffer; bindkey '^Xb' dump_buffer; print WIDGET_READY}
+send -- "\r"
+expect -re {WIDGET_READY[\r\n]+.*ready> }
+send -- "print ordinary #inline\r"
+expect -re {ordinary #inline[\r\n]+.*ready> }
+send -- "# show me\r"
+after 250
+send -- "\030b"
+expect {
+  -re {\r\nEXECUTED\r\n} {exit 1}
+  -exact {buffer=echo $(echo EXECUTED) cursor=21} {}
+}
+send -- "# two\r"
+expect -exact "Esc cancel"
+send -- "2"
+after 250
+send -- "\030b"
+expect -exact "buffer=two cursor=3"
+expect -exact "ready> "
+send -- "#\r"
+expect -exact "Esc cancel"
+send -- "\r"
+after 250
+send -- "\030b"
+expect -exact "buffer=two cursor=3"
+expect -exact "ready> "
+send -- "# follow\r"
+after 250
+send -- "\030b"
+expect -exact "buffer=matched cursor=7"
+expect -exact "ready> "
+send -- "# three\r"
+expect -exact "Esc cancel"
+send -- "\033\133A\r"
+after 250
+send -- "\030b"
+expect -exact "buffer=three cursor=5"
+expect -exact "ready> "
+send -- "# two\r"
+expect -exact "Esc cancel"
+send -- "\033"
+after 250
+send -- "\030b"
+expect -exact "buffer=# two cursor=5"
+expect -exact "ready> "
+send -- "# slow\r"
+after 80
+send -- "\r"
+after 450
+send -- "\030b"
+expect -exact "buffer=echo ran-too-soon cursor=17"
+expect -exact "ready> "
+send -- "# /new\r"
+expect -exact "c: cleared"
+foreach question {{# many} #fail #} {
+  send -- "$question\r\030b"
+  expect -exact "buffer=$question cursor=[string length $question]"
+}
+send -- "exit\r"
+expect_before
+expect eof
+puts "PASS: zsh widget"

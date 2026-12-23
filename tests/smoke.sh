@@ -21,7 +21,6 @@ fi
 
 TMP_ROOT="$(mktemp -d "${TMPDIR:-/tmp}/c-smoke.XXXXXX")"
 cleanup() {
-  chmod 644 "$DATA_DIR"/random_*.txt "$DATA_DIR"/sentinel.txt 2>/dev/null || true
   rm -rf "$TMP_ROOT"
 }
 trap cleanup EXIT
@@ -56,45 +55,37 @@ if [[ "${1:-}" != "exec" ]]; then
 fi
 shift
 
-mode="exec"
-if [[ "${1:-}" == "resume" ]]; then
-  mode="resume"
-  shift
-fi
-
-positionals=()
-while [[ $# -gt 0 ]]; do
+mode=exec
+thread_id=""
+while (( $# )); do
   case "$1" in
-    --skip-git-repo-check|--json)
-      shift
-      ;;
-    --sandbox|-m|-c|-C|-p|--local-provider|--color)
-      [[ $# -lt 2 ]] && exit 65
-      shift 2
-      ;;
-    --*)
-      shift
-      ;;
-    -*)
-      shift
-      ;;
-    *)
-      positionals+=("$1")
-      shift
-      ;;
+    resume) mode=resume; thread_id=$2; shift 2 ;;
+    --output-schema|-o|--disable|--sandbox|--web-search|--effort|-m) shift 2 ;;
+    --ephemeral|--no-read-memories|--no-subagents|--skip-git-repo-check|--json|--ignore-user-config) shift ;;
+    -) cat > "$payload_file"; shift ;;
+    *) echo "unexpected argument $1" >&2; exit 65 ;;
   esac
 done
-
-thread_id=""
-payload=""
-if [[ "$mode" == "resume" ]]; then
-  thread_id="${positionals[0]-}"
-  payload="${positionals[1]-}"
-else
-  payload="${positionals[0]-}"
-fi
-
-printf '%s\n' "$payload" > "$payload_file"
+[[ -s "$payload_file" ]] || exit 66
+case "${MOCK_RESPONSE:-}" in
+  stale)
+    if [[ $mode == resume ]]; then
+      echo '{"type":"turn.failed","error":{"message":"thread not found"}}'
+      exit 1
+    fi
+    echo '{"options":[{"command":"pwd","label":""}]}' >answer ;;
+  failure)
+    echo '{"type":"item.completed","item":{"type":"agent_message","text":"partial"}}'
+    echo '{"type":"turn.failed","error":{"message":"model unavailable"}}'
+    exit 3 ;;
+  bidi)
+    echo '{"options":[{"command":"pwd","label":"x\u202ey"}]}' >answer ;;
+  escape)
+    echo '{"options":[{"command":"bad\u001b[2J","label":""}]}' >answer ;;
+  malformed)
+    echo '{"options":[{"command":"echo \"oops","label":"bad"},{"command":"pwd","label":"good"},{"command":"pwd","label":"same"}]}' >answer ;;
+  *) printf '{"options":[{"command":"Mock answer %d","label":""}]}\n' "$count" >answer ;;
+esac
 printf '%s\n' "call=$count mode=$mode thread=$thread_id" >> "$MOCK_LOG"
 
 if [[ "$mode" == "resume" && -n "$thread_id" ]]; then
@@ -138,25 +129,26 @@ run_c() {
 }
 
 sentinel="$(<"$DATA_DIR/sentinel.txt")"
-chmod 000 "$DATA_DIR"/random_*.txt "$DATA_DIR"/sentinel.txt
 
 out1="$(run_c "Suggest a backup strategy")"
 [[ "$out1" == "Mock answer 1" ]] || fail "default output should be concise assistant text"
 assert_contains "$MOCK_PAYLOAD_DIR/args.1.txt" "--json"
 assert_contains "$MOCK_PAYLOAD_DIR/args.1.txt" "--sandbox"
 assert_contains "$MOCK_PAYLOAD_DIR/args.1.txt" "read-only"
-assert_contains "$MOCK_PAYLOAD_DIR/payload.1.txt" "Never read, open, inspect, or list files/directories."
-assert_contains "$MOCK_PAYLOAD_DIR/payload.1.txt" "Return EXACTLY one shell command by default."
+assert_contains "$MOCK_PAYLOAD_DIR/payload.1.txt" "run commands or inspect files."
+assert_contains "$MOCK_PAYLOAD_DIR/payload.1.txt" "Return exactly one option unless explicitly asked"
 assert_not_contains "$MOCK_PAYLOAD_DIR/payload.1.txt" "$sentinel"
 
-first_thread="$(<"$STATE_DIR/last_thread_id")"
+first_thread="$(jq -r .thread "$STATE_DIR/last.json")"
 
 out2="$(run_c "That was not enough detail, try again")"
 [[ "$out2" == "Mock answer 2" ]] || fail "second call should return assistant text"
 assert_contains "$MOCK_LOG" "call=2 mode=resume thread=$first_thread"
-assert_not_contains "$MOCK_PAYLOAD_DIR/args.2.txt" "--sandbox"
+assert_contains "$MOCK_PAYLOAD_DIR/args.2.txt" "--sandbox"
+assert_contains "$MOCK_PAYLOAD_DIR/args.2.txt" "shell_tool"
+assert_not_contains "$MOCK_PAYLOAD_DIR/args.2.txt" "--no-subagents"
 assert_contains "$MOCK_PAYLOAD_DIR/payload.2.txt" "That was not enough detail, try again"
-assert_not_contains "$MOCK_PAYLOAD_DIR/payload.2.txt" "Never read, open, inspect, or list files/directories."
+assert_contains "$MOCK_PAYLOAD_DIR/payload.2.txt" "run commands or inspect files."
 
 out3="$(
   cd "$TMP_ROOT/other-dir" && \
@@ -180,5 +172,44 @@ out5="$(
 )"
 [[ "$out5" == "Mock answer 5" ]] || fail "debug run should still print assistant text"
 assert_contains "$debug_stderr" "[c] codex json events:"
+
+printf 'show files\n' | run_c --new -m test-model >/dev/null
+assert_contains "$MOCK_LOG" "call=6 mode=exec"
+assert_contains "$MOCK_PAYLOAD_DIR/args.6.txt" "test-model"
+assert_contains "$MOCK_PAYLOAD_DIR/payload.6.txt" "show files"
+assert_not_contains "$MOCK_PAYLOAD_DIR/payload.6.txt" "HOME="
+jq '.at=0' "$STATE_DIR/last.json" > "$TMP_ROOT/expired"
+mv "$TMP_ROOT/expired" "$STATE_DIR/last.json"
+run_c show ls -la >/dev/null
+assert_contains "$MOCK_LOG" "call=7 mode=exec"
+assert_contains "$MOCK_PAYLOAD_DIR/payload.7.txt" "show ls -la"
+
+saved=$(cat "$STATE_DIR/last.json")
+picked=$(MOCK_RESPONSE=malformed C_PREVIOUS="selected" C_PICK=1 C_MODEL=fast-model run_c --new test)
+[[ "$picked" == $'pwd\tgood' ]] || fail "invalid or duplicate command reached picker"
+assert_contains "$MOCK_PAYLOAD_DIR/args.8.txt" "--ephemeral"
+assert_contains "$MOCK_PAYLOAD_DIR/payload.8.txt" "selected"
+[[ $(cat "$STATE_DIR/last.json") == "$saved" ]] || fail "picker changed CLI state"
+assert_contains "$MOCK_PAYLOAD_DIR/args.8.txt" "fast-model"
+assert_contains "$MOCK_PAYLOAD_DIR/payload.8.txt" "give two or three"
+C_PICK=1 C_MODEL=fast-model run_c -m override test >/dev/null
+assert_contains "$MOCK_PAYLOAD_DIR/args.9.txt" "override"
+assert_contains "$MOCK_PAYLOAD_DIR/payload.9.txt" "give two or three"
+run_c test >/dev/null
+assert_not_contains "$MOCK_PAYLOAD_DIR/payload.10.txt" "give two or three"
+
+saved=$(cat "$STATE_DIR/last.json")
+for response in failure escape bidi; do
+  if MOCK_RESPONSE=$response run_c test >"$TMP_ROOT/out" 2>"$TMP_ROOT/err"; then
+    fail "accepted $response"
+  fi
+  [[ ! -s "$TMP_ROOT/out" ]] || fail "leaked $response"
+  [[ $(cat "$STATE_DIR/last.json") == "$saved" ]] || fail "changed state after failure"
+  if [[ $response == failure ]]; then assert_contains "$TMP_ROOT/err" "model unavailable"; fi
+done
+if printf '  ' | run_c 2>/dev/null; then fail "accepted blank question"; fi
+
+[[ $(MOCK_RESPONSE=stale run_c "where am I" 2>"$TMP_ROOT/err") == pwd ]] || fail "stale thread didn't recover"
+assert_contains "$TMP_ROOT/err" "starting fresh"
 
 echo "PASS: smoke tests completed"
